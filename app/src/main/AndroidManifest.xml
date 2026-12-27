@@ -13,6 +13,7 @@
     <application
         android:allowBackup="false"
         android:label="Home Watch"
+        android:icon="@drawable/ic_home_watch"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data
