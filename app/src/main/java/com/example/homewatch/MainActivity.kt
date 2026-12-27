@@ -2,15 +2,13 @@ package com.example.homewatch
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,182 +16,268 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.android.gms.mlkit.barcode.BarcodeScanning
+import com.google.android.gms.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.webrtc.SurfaceViewRenderer
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme {
-                HomeWatchScreen()
-            }
-        }
+        setContent { MaterialTheme { HomeWatchScreen() } }
     }
 }
 
 @Composable
 private fun HomeWatchScreen() {
     val context = LocalContext.current
-    var cameraActive by remember { mutableStateOf(false) }
-    var permissionGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("Choose a phone role to begin.") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pairingCode by remember { mutableStateOf("") }
+    var sessionId by remember { mutableStateOf<String?>(null) }
+    var sessionToken by remember { mutableStateOf<String?>(null) }
+    var ownerMode by remember { mutableStateOf(false) }
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var controller by remember { mutableStateOf<WebRtcController?>(null) }
+    var pendingOwnerStart by remember { mutableStateOf(false) }
+    var afterId by remember { mutableStateOf(0L) }
+    val renderer = remember { SurfaceViewRenderer(context) }
+
+    fun stopSession() {
+        val id = sessionId
+        val token = sessionToken
+        val current = controller
+        controller = null
+        current?.stop()
+        if (id != null && token != null && ownerMode) {
+            scope.launch(Dispatchers.IO) { runCatching { SignalApi.close(id, token) } }
+        }
+        sessionId = null
+        sessionToken = null
+        pairingCode = ""
+        qrBitmap = null
+        afterId = 0L
+        status = "Sharing stopped. Camera is OFF."
     }
-    var permissionDenied by remember { mutableStateOf(false) }
-    var useFrontCamera by remember { mutableStateOf(false) }
+
+    suspend fun createOwnerSession() {
+        try {
+            error = null
+            status = "Preparing a secure pairing code…"
+            val session = withContext(Dispatchers.IO) { SignalApi.create() }
+            sessionId = session.id
+            sessionToken = session.token
+            pairingCode = session.pairingCode.orEmpty()
+            qrBitmap = makeQr("HOMEWATCH:${session.pairingCode}")
+            ownerMode = true
+            val rtc = WebRtcController(context, true, { payload ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { SignalApi.send(session.id, session.token, payload) }
+                        .onFailure { error = it.message ?: "Signal could not be sent" }
+                }
+            }, { message -> status = message })
+            rtc.attachRenderer(renderer)
+            controller = rtc
+            rtc.startPublisher()
+        } catch (e: Exception) {
+            error = e.message ?: "Could not start sharing"
+            status = "Camera sharing did not start."
+            sessionId = null
+            sessionToken = null
+        }
+    }
+
+    suspend fun joinViewer(code: String) {
+        try {
+            error = null
+            status = "Checking pairing code…"
+            val session = withContext(Dispatchers.IO) { SignalApi.join(code) }
+            sessionId = session.id
+            sessionToken = session.token
+            ownerMode = false
+            val rtc = WebRtcController(context, false, { payload ->
+                scope.launch(Dispatchers.IO) {
+                    runCatching { SignalApi.send(session.id, session.token, payload) }
+                        .onFailure { error = it.message ?: "Signal could not be sent" }
+                }
+            }, { message -> status = message })
+            rtc.attachRenderer(renderer)
+            controller = rtc
+            rtc.startViewer()
+        } catch (e: Exception) {
+            error = e.message ?: "Could not join this session"
+            status = "Pairing failed."
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        permissionGranted = granted
-        permissionDenied = !granted
-        cameraActive = granted
+        if (granted && pendingOwnerStart) {
+            pendingOwnerStart = false
+            scope.launch { createOwnerSession() }
+        } else if (!granted) {
+            pendingOwnerStart = false
+            error = "Camera permission is required to share video."
+        }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+    val scanner = remember { GmsBarcodeScanning.getClient(context) }
+
+    LaunchedEffect(sessionId, sessionToken) {
+        val id = sessionId ?: return@LaunchedEffect
+        val token = sessionToken ?: return@LaunchedEffect
+        while (true) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { SignalApi.poll(id, token, afterId) }
+            }
+            result.onSuccess { response ->
+                val signals = response.optJSONArray("signals")
+                if (signals != null) {
+                    for (i in 0 until signals.length()) {
+                        val item = signals.getJSONObject(i)
+                        afterId = maxOf(afterId, item.optLong("id"))
+                        if (item.optString("sender_role") != if (ownerMode) "owner" else "viewer") {
+                            controller?.handleSignal(item.getJSONObject("payload"))
+                        }
+                    }
+                }
+            }.onFailure { error = it.message ?: "Connection check failed" }
+            delay(900)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            controller?.dispose()
+            renderer.release()
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Home Watch", style = MaterialTheme.typography.headlineLarge)
-            Text(
-                "Visible camera preview",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                "The camera starts only after you tap Start camera. Android normally " +
-                    "remembers your camera permission, so you do not need to grant it " +
-                    "every time unless you revoke it or reinstall the app."
-            )
+            Text("Camera sharing is visible and starts only after the phone owner taps Start sharing.")
+            Text(status, style = MaterialTheme.typography.titleMedium)
 
-            if (cameraActive) {
-                key(useFrontCamera) {
-                    CameraPreview(
-                        useFrontCamera = useFrontCamera,
-                        modifier = Modifier.fillMaxWidth().height(300.dp)
-                    )
-                }
-                Text(
-                    "CAMERA ON — preview is visible on this phone.",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(
-                        onClick = { useFrontCamera = !useFrontCamera },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (useFrontCamera) "Use back camera" else "Use front camera")
-                    }
-                    Button(
-                        onClick = { cameraActive = false },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Stop camera")
-                    }
-                }
-            } else {
-                Text("Camera is OFF.")
+            if (sessionId == null) {
                 Button(
                     onClick = {
-                        permissionDenied = false
-                        if (permissionGranted ||
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            permissionGranted = true
-                            cameraActive = true
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED) {
+                            scope.launch { createOwnerSession() }
                         } else {
+                            pendingOwnerStart = true
                             permissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (permissionGranted) "Start camera" else "Allow camera & start")
+                ) { Text("Start sharing this phone's camera") }
+
+                Text("Or view a camera from another phone:")
+                OutlinedTextField(
+                    value = pairingCode,
+                    onValueChange = { pairingCode = it.filter { c -> c.isLetterOrDigit() }.uppercase().take(12) },
+                    label = { Text("12-character pairing code") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { scope.launch { joinViewer(pairingCode) } },
+                        enabled = pairingCode.length == 12,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Connect") }
+                    OutlinedButton(
+                        onClick = {
+                            scanner.startScan()
+                                .addOnSuccessListener { barcode ->
+                                    val raw = barcode.rawValue.orEmpty()
+                                    val code = raw.removePrefix("HOMEWATCH:").trim().uppercase()
+                                    if (code.matches(Regex("[A-HJ-NP-Z2-9]{12}"))) {
+                                        pairingCode = code
+                                        scope.launch { joinViewer(code) }
+                                    } else error = "That QR code is not a Home Watch pairing code."
+                                }
+                                .addOnFailureListener { error = it.message ?: "QR scan cancelled or failed" }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Scan QR") }
                 }
-                if (permissionDenied) {
-                    Text(
-                        "Camera permission was not granted. Allow it in Android Settings " +
-                            "if you want to use the preview.",
-                        color = MaterialTheme.colorScheme.error
-                    )
+            } else {
+                if (ownerMode) {
+                    Text("CAMERA ON — sharing is active on this phone.")
+                    Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
+                    qrBitmap?.let { Image(bitmap = it.asImageBitmap(), contentDescription = "Home Watch pairing QR code",
+                        modifier = Modifier.fillMaxWidth().height(220.dp)) }
+                    Text("Scan this QR on the viewing phone, or enter the code manually.")
+                } else {
+                    Text("Viewer connected. Waiting for the camera phone to send video.")
+                }
+                AndroidView(
+                    factory = { renderer },
+                    modifier = Modifier.fillMaxWidth().height(280.dp)
+                )
+                Button(onClick = { stopSession() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (ownerMode) "Stop sharing and turn camera off" else "Disconnect")
                 }
             }
 
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(
-                "Privacy: this version shows the camera preview on this phone only. " +
-                    "It does not record, stream to another phone, or run the camera secretly."
+                "Privacy: the camera phone must be unlocked and its owner must start sharing. " +
+                    "The camera indicator stays visible; Stop sharing ends the session. " +
+                    "Pairing codes expire after 30 minutes and can be used once.",
+                style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "Remote pairing and live viewing are not included yet.",
+                "Internet note: this first version uses direct WebRTC with STUN. Some mobile/Wi-Fi networks require a TURN relay, so a connection between every pair of networks is not guaranteed yet.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
     }
 }
 
-@Composable
-private fun CameraPreview(
-    useFrontCamera: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val previewView = remember { PreviewView(context) }
-
-    DisposableEffect(lifecycleOwner, useFrontCamera) {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-        cameraProviderFuture.addListener({
-            val cameraProvider = cameraProviderFuture.get()
-            val preview = Preview.Builder().build().also {
-                it.surfaceProvider = previewView.surfaceProvider
-            }
-            val selector = if (useFrontCamera) {
-                CameraSelector.DEFAULT_FRONT_CAMERA
-            } else {
-                CameraSelector.DEFAULT_BACK_CAMERA
-            }
-            try {
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
-            } catch (_: Exception) {
-                cameraProvider.unbindAll()
-            }
-        }, ContextCompat.getMainExecutor(context))
-
-        onDispose {
-            cameraProviderFuture.addListener({
-                cameraProviderFuture.get().unbindAll()
-            }, ContextCompat.getMainExecutor(context))
-        }
+private fun makeQr(value: String): Bitmap {
+    val matrix = MultiFormatWriter().encode(value, BarcodeFormat.QR_CODE, 520, 520)
+    val bitmap = Bitmap.createBitmap(520, 520, Bitmap.Config.RGB_565)
+    for (x in 0 until 520) for (y in 0 until 520) {
+        bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
     }
-
-    AndroidView(
-        modifier = modifier,
-        factory = { previewView }
-    )
+    return bitmap
 }
