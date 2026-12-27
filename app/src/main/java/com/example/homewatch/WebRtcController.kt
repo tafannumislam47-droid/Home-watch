@@ -83,16 +83,16 @@ class WebRtcController(
             override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
             override fun onSelectedCandidatePairChanged(event: PeerConnection.CandidatePairChangeEvent) {}
             override fun onAddStream(stream: org.webrtc.MediaStream) {
-                stream.videoTracks.firstOrNull()?.addSink(renderer)
+                renderer?.let { sink -> stream.videoTracks.firstOrNull()?.addSink(sink) }
             }
             override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
             override fun onDataChannel(channel: org.webrtc.DataChannel) {}
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
-                (receiver.track() as? VideoTrack)?.addSink(renderer)
+                renderer?.let { sink -> (receiver.track() as? VideoTrack)?.addSink(sink) }
             }
             override fun onTrack(transceiver: RtpTransceiver) {
-                (transceiver.receiver.track() as? VideoTrack)?.addSink(renderer)
+                renderer?.let { sink -> (transceiver.receiver.track() as? VideoTrack)?.addSink(sink) }
             }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {}
             override fun onStandardizedIceConnectionChange(newState: PeerConnection.IceConnectionState) {}
@@ -111,10 +111,10 @@ class WebRtcController(
         videoSource = factory.createVideoSource(false)
         capturer!!.initialize(textureHelper!!, context, videoSource!!.capturerObserver)
         capturer!!.startCapture(1280, 720, 24)
-        localTrack = factory.createVideoTrack("homewatch-camera", videoSource)
+        localTrack = factory.createVideoTrack("homewatch-camera", videoSource!!)
         localTrack?.setEnabled(true)
-        renderer?.let { localTrack?.addSink(it) }
-        peer!!.addTrack(localTrack, listOf("homewatch-stream"))
+        renderer?.let { sink -> localTrack?.addSink(sink) }
+        localTrack?.let { peer!!.addTrack(it, listOf("homewatch-stream")) }
         createDescription(SessionDescription.Type.OFFER)
         onStatus("Camera sharing is ON. Keep this screen visible; tap Stop sharing to end.")
     }
