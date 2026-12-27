@@ -114,8 +114,9 @@ class WebRtcController(
         localTrack?.setEnabled(true)
         renderer?.let { sink -> localTrack?.addSink(sink) }
         localTrack?.let { peer!!.addTrack(it, listOf("homewatch-stream")) }
-        audioSource = factory.createAudioSource(MediaConstraints())
-        audioTrack = factory.createAudioTrack("homewatch-microphone", audioSource)
+        val microphoneSource = factory.createAudioSource(MediaConstraints())
+        audioSource = microphoneSource
+        audioTrack = factory.createAudioTrack("homewatch-microphone", microphoneSource)
         audioTrack?.setEnabled(true)
         audioTrack?.let { peer!!.addTrack(it, listOf("homewatch-stream")) }
         createDescription(SessionDescription.Type.OFFER)
