@@ -1,6 +1,7 @@
 package com.example.homewatch
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -72,6 +73,7 @@ private fun HomeWatchScreen() {
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var controller by remember { mutableStateOf<WebRtcController?>(null) }
     var pendingOwnerStart by remember { mutableStateOf(false) }
+    var micEnabled by remember { mutableStateOf(true) }
     var afterId by remember { mutableStateOf(0L) }
     var renderer by remember { mutableStateOf(SurfaceViewRenderer(context)) }
 
@@ -80,9 +82,10 @@ private fun HomeWatchScreen() {
         val token = sessionToken
         val current = controller
         controller = null
-        if (current != null) current.dispose() else renderer.release()
+        if (ownerMode) context.stopService(Intent(context, CameraShareService::class.java))
+        else if (current != null) current.dispose() else renderer.release()
         renderer = SurfaceViewRenderer(context)
-        if (id != null && token != null && ownerMode) {
+        if (id != null && token != null && ownerMode && current != null) {
             scope.launch(Dispatchers.IO) { runCatching { SignalApi.close(id, token) } }
         }
         sessionId = null
@@ -104,15 +107,13 @@ private fun HomeWatchScreen() {
             sessionToken = session.token
             pairingCode = session.pairingCode.orEmpty()
             qrBitmap = makeQr("HOMEWATCH:${session.pairingCode}")
-            val rtc = WebRtcController(context, true, { payload ->
-                scope.launch(Dispatchers.IO) {
-                    runCatching { SignalApi.send(session.id, session.token, payload) }
-                        .onFailure { failure -> scope.launch(Dispatchers.Main.immediate) { error = failure.message ?: "Signal could not be sent" } }
-                }
-            }, { message -> scope.launch(Dispatchers.Main.immediate) { status = message } })
-            controller = rtc
-            rtc.attachRenderer(renderer)
-            rtc.startPublisher()
+            val serviceIntent = Intent(context, CameraShareService::class.java).apply {
+                action = CameraShareService.ACTION_START
+                putExtra(CameraShareService.EXTRA_SESSION_ID, session.id)
+                putExtra(CameraShareService.EXTRA_SESSION_TOKEN, session.token)
+            }
+            androidx.core.content.ContextCompat.startForegroundService(context, serviceIntent)
+            status = "Camera and microphone sharing started. Use the ongoing notification to stop."
         } catch (e: Exception) {
             controller?.dispose()
             controller = null
@@ -156,20 +157,23 @@ private fun HomeWatchScreen() {
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.CAMERA] == true &&
+            grants[Manifest.permission.RECORD_AUDIO] == true
         if (granted && pendingOwnerStart) {
             pendingOwnerStart = false
             scope.launch { createOwnerSession() }
         } else if (!granted) {
             pendingOwnerStart = false
-            error = "Camera permission is required to share video."
+            error = "Camera and microphone permissions are required for audio/video sharing."
         }
     }
 
     val scanner = remember { GmsBarcodeScanning.getClient(context) }
 
-    LaunchedEffect(sessionId, sessionToken) {
+    LaunchedEffect(sessionId, sessionToken, ownerMode) {
+        if (ownerMode) return@LaunchedEffect
         val id = sessionId ?: return@LaunchedEffect
         val token = sessionToken ?: return@LaunchedEffect
         while (true) {
@@ -213,12 +217,13 @@ private fun HomeWatchScreen() {
             if (sessionId == null) {
                 Button(
                     onClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                            PackageManager.PERMISSION_GRANTED) {
+                        val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (cameraGranted && micGranted) {
                             scope.launch { createOwnerSession() }
                         } else {
                             pendingOwnerStart = true
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -258,6 +263,14 @@ private fun HomeWatchScreen() {
             } else {
                 if (ownerMode) {
                     Text("CAMERA ON — sharing is active on this phone.")
+                    Text(if (micEnabled) "MICROPHONE ON — audio is being shared." else "MICROPHONE OFF — no audio is shared.")
+                    OutlinedButton(onClick = {
+                        micEnabled = !micEnabled
+                        val micIntent = Intent(context, CameraShareService::class.java).apply {
+                            action = if (micEnabled) CameraShareService.ACTION_MIC_ON else CameraShareService.ACTION_MIC_OFF
+                        }
+                        context.startService(micIntent)
+                    }) { Text(if (micEnabled) "Turn microphone OFF" else "Turn microphone ON") }
                     Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
                     qrBitmap?.let { Image(bitmap = it.asImageBitmap(), contentDescription = "Home Watch pairing QR code",
                         modifier = Modifier.fillMaxWidth().height(220.dp)) }
