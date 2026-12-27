@@ -1,0 +1,202 @@
+package com.example.homewatch
+
+import android.content.Context
+import org.json.JSONObject
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpTransceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+
+class WebRtcController(
+    private val context: Context,
+    private val publisher: Boolean,
+    private val onSignal: (JSONObject) -> Unit,
+    private val onStatus: (String) -> Unit
+) {
+    private val egl = EglBase.create()
+    private var factory: PeerConnectionFactory
+    private var peer: PeerConnection? = null
+    private var capturer: CameraVideoCapturer? = null
+    private var videoSource: VideoSource? = null
+    private var textureHelper: SurfaceTextureHelper? = null
+    private var localTrack: VideoTrack? = null
+    private var renderer: SurfaceViewRenderer? = null
+    private var remoteDescriptionSet = false
+    private val pendingCandidates = mutableListOf<IceCandidate>()
+
+    init {
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions()
+        )
+        factory = PeerConnectionFactory.builder()
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+            .createPeerConnectionFactory()
+    }
+
+    fun attachRenderer(view: SurfaceViewRenderer) {
+        renderer = view
+        view.init(egl.eglBaseContext, null)
+        view.setEnableHardwareScaler(true)
+        view.setMirror(publisher)
+        view.setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+    }
+
+    private fun ensurePeer() {
+        if (peer != null) return
+        val iceServers = listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+        )
+        val config = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        }
+        peer = factory.createPeerConnection(config, object : PeerConnection.Observer {
+            override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                onStatus(when (state) {
+                    PeerConnection.IceConnectionState.CONNECTED,
+                    PeerConnection.IceConnectionState.COMPLETED -> "Connected — live video active"
+                    PeerConnection.IceConnectionState.CHECKING -> "Connecting to the other phone…"
+                    PeerConnection.IceConnectionState.DISCONNECTED -> "Connection interrupted"
+                    PeerConnection.IceConnectionState.FAILED -> "Direct connection failed. This network may need a TURN relay."
+                    else -> "Waiting for the other phone…"
+                })
+            }
+            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+            override fun onIceCandidate(candidate: IceCandidate) {
+                onSignal(JSONObject().put("type", "ice").put("sdpMid", candidate.sdpMid)
+                    .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
+            }
+            override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
+            override fun onAddStream(stream: org.webrtc.MediaStream) {
+                stream.videoTracks.firstOrNull()?.addSink(renderer)
+            }
+            override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
+            override fun onDataChannel(channel: org.webrtc.DataChannel) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
+                (receiver.track() as? VideoTrack)?.addSink(renderer)
+            }
+            override fun onTrack(transceiver: RtpTransceiver) {
+                (transceiver.receiver.track() as? VideoTrack)?.addSink(renderer)
+            }
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {}
+            override fun onStandardizedIceConnectionChange(newState: PeerConnection.IceConnectionState) {}
+            override fun onSelectedCandidatePairChanged(event: PeerConnection.CandidatePairChangeEvent) {}
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: MutableList<org.webrtc.MediaStream>) {}
+        }) ?: throw IllegalStateException("Could not start WebRTC")
+    }
+
+    fun startPublisher() {
+        ensurePeer()
+        val enumerator = Camera2Enumerator(context)
+        val device = enumerator.deviceNames.firstOrNull { enumerator.isBackFacing(it) }
+            ?: enumerator.deviceNames.firstOrNull()
+            ?: throw IllegalStateException("No camera was found")
+        capturer = enumerator.createCapturer(device, null)
+            ?: throw IllegalStateException("Could not open the camera")
+        textureHelper = SurfaceTextureHelper.create("HomeWatchCamera", egl.eglBaseContext)
+        videoSource = factory.createVideoSource(false)
+        capturer!!.initialize(textureHelper, context, videoSource!!.capturerObserver)
+        capturer!!.startCapture(1280, 720, 24)
+        localTrack = factory.createVideoTrack("homewatch-camera", videoSource)
+        localTrack?.setEnabled(true)
+        localTrack?.addSink(renderer)
+        peer!!.addTrack(localTrack, listOf("homewatch-stream"))
+        createDescription(SessionDescription.Type.OFFER)
+        onStatus("Camera sharing is ON. Keep this screen visible; tap Stop sharing to end.")
+    }
+
+    fun startViewer() {
+        ensurePeer()
+        onStatus("Connected to pairing service. Waiting for the camera phone…")
+    }
+
+    private fun createDescription(type: SessionDescription.Type) {
+        val pc = peer ?: return
+        val observer = object : SdpObserver {
+            override fun onCreateSuccess(description: SessionDescription) {
+                pc.setLocalDescription(object : SdpObserver {
+                    override fun onSetSuccess() {
+                        onSignal(JSONObject().put("type", type.canonicalForm())
+                            .put("sdp", description.description))
+                    }
+                    override fun onSetFailure(error: String) { onStatus("Could not set local connection: $error") }
+                    override fun onCreateSuccess(p0: SessionDescription) {}
+                    override fun onCreateFailure(p0: String) {}
+                }, description)
+            }
+            override fun onSetSuccess() {}
+            override fun onCreateFailure(error: String) { onStatus("Could not create connection: $error") }
+            override fun onSetFailure(error: String) { onStatus("Could not set connection: $error") }
+        }
+        if (type == SessionDescription.Type.OFFER) pc.createOffer(observer, MediaConstraints())
+        else pc.createAnswer(observer, MediaConstraints())
+    }
+
+    fun handleSignal(signal: JSONObject) {
+        when (signal.optString("type")) {
+            "offer", "answer" -> {
+                val type = SessionDescription.Type.fromCanonicalForm(signal.getString("type"))
+                val description = SessionDescription(type, signal.getString("sdp"))
+                peer?.setRemoteDescription(object : SdpObserver {
+                    override fun onSetSuccess() {
+                        remoteDescriptionSet = true
+                        synchronized(pendingCandidates) {
+                            pendingCandidates.forEach { peer?.addIceCandidate(it) }
+                            pendingCandidates.clear()
+                        }
+                        if (type == SessionDescription.Type.OFFER) createDescription(SessionDescription.Type.ANSWER)
+                    }
+                    override fun onSetFailure(error: String) { onStatus("Remote connection error: $error") }
+                    override fun onCreateSuccess(p0: SessionDescription) {}
+                    override fun onCreateFailure(p0: String) {}
+                }, description)
+            }
+            "ice" -> {
+                val candidate = IceCandidate(signal.optString("sdpMid"),
+                    signal.optInt("sdpMLineIndex"), signal.optString("candidate"))
+                if (remoteDescriptionSet) peer?.addIceCandidate(candidate)
+                else synchronized(pendingCandidates) { pendingCandidates.add(candidate) }
+            }
+        }
+    }
+
+    fun stop() {
+        try { capturer?.stopCapture() } catch (_: Exception) {}
+        capturer?.dispose()
+        capturer = null
+        localTrack?.dispose()
+        localTrack = null
+        videoSource?.dispose()
+        videoSource = null
+        textureHelper?.dispose()
+        textureHelper = null
+        peer?.close()
+        peer?.dispose()
+        peer = null
+        renderer?.clearImage()
+        onStatus("Sharing stopped. Camera is OFF.")
+    }
+
+    fun dispose() {
+        stop()
+        renderer?.release()
+        renderer = null
+        factory.dispose()
+        egl.release()
+    }
+}
