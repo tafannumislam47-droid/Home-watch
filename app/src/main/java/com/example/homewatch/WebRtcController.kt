@@ -81,6 +81,7 @@ class WebRtcController(
                     .put("sdpMLineIndex", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
             }
             override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) {}
+            override fun onSelectedCandidatePairChanged(event: PeerConnection.CandidatePairChangeEvent) {}
             override fun onAddStream(stream: org.webrtc.MediaStream) {
                 stream.videoTracks.firstOrNull()?.addSink(renderer)
             }
