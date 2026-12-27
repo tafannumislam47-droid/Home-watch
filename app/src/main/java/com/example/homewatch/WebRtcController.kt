@@ -1,9 +1,12 @@
 package com.example.homewatch
 
 import android.content.Context
+import android.content.Intent
 import org.json.JSONObject
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
+import org.webrtc.VideoCapturer
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
@@ -28,7 +31,8 @@ class WebRtcController(
     private val egl = EglBase.create()
     private var factory: PeerConnectionFactory
     private var peer: PeerConnection? = null
-    private var capturer: CameraVideoCapturer? = null
+    private var capturer: VideoCapturer? = null
+    private var usingScreenCapture = false
     private var videoSource: VideoSource? = null
     private var textureHelper: SurfaceTextureHelper? = null
     private var localTrack: VideoTrack? = null
@@ -121,6 +125,56 @@ class WebRtcController(
         audioTrack?.let { peer!!.addTrack(it, listOf("homewatch-stream")) }
         createDescription(SessionDescription.Type.OFFER)
         onStatus("Camera sharing is ON. Keep this screen visible; tap Stop sharing to end.")
+    }
+
+    fun setVideoEnabled(enabled: Boolean) {
+        val current = capturer ?: return
+        localTrack?.setEnabled(enabled)
+        try {
+            if (enabled) current.startCapture(1280, 720, if (usingScreenCapture) 15 else 24)
+            else current.stopCapture()
+        } catch (e: Exception) {
+            onStatus("Could not change video sharing: ${e.message}")
+        }
+    }
+
+    fun startScreenShare(permissionData: Intent) {
+        ensurePeer()
+        val source = videoSource ?: throw IllegalStateException("Video source is not ready")
+        val helper = textureHelper ?: throw IllegalStateException("Video capture is not ready")
+        try { capturer?.stopCapture() } catch (_: Exception) {}
+        capturer?.dispose()
+        val screen = ScreenCapturerAndroid(permissionData, object : android.media.projection.MediaProjection.Callback() {
+            override fun onStop() {
+                onStatus("Screen sharing permission ended.")
+            }
+        })
+        capturer = screen
+        usingScreenCapture = true
+        screen.initialize(helper, context, source.capturerObserver)
+        screen.startCapture(1280, 720, 15)
+        localTrack?.setEnabled(true)
+        onStatus("Screen sharing is ON. Android shows a screen-capture indicator.")
+    }
+
+    fun stopScreenShareAndResumeCamera() {
+        if (!usingScreenCapture) return
+        try { capturer?.stopCapture() } catch (_: Exception) {}
+        capturer?.dispose()
+        val enumerator = Camera2Enumerator(context)
+        val device = enumerator.deviceNames.firstOrNull { enumerator.isBackFacing(it) }
+            ?: enumerator.deviceNames.firstOrNull()
+            ?: throw IllegalStateException("No camera was found")
+        val camera = enumerator.createCapturer(device, null)
+            ?: throw IllegalStateException("Could not reopen the camera")
+        capturer = camera
+        usingScreenCapture = false
+        val helper = textureHelper ?: throw IllegalStateException("Video capture is not ready")
+        val source = videoSource ?: throw IllegalStateException("Video source is not ready")
+        camera.initialize(helper, context, source.capturerObserver)
+        camera.startCapture(1280, 720, 24)
+        localTrack?.setEnabled(true)
+        onStatus("Camera video sharing is ON again.")
     }
 
     fun startViewer() {
