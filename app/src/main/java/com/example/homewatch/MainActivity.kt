@@ -107,7 +107,7 @@ private fun HomeWatchScreen() {
             val rtc = WebRtcController(context, true, { payload ->
                 scope.launch(Dispatchers.IO) {
                     runCatching { SignalApi.send(session.id, session.token, payload) }
-                        .onFailure { error = it.message ?: "Signal could not be sent" }
+                        .onFailure { failure -> scope.launch(Dispatchers.Main.immediate) { error = failure.message ?: "Signal could not be sent" } }
                 }
             }, { message -> scope.launch(Dispatchers.Main.immediate) { status = message } })
             rtc.attachRenderer(renderer)
@@ -135,7 +135,7 @@ private fun HomeWatchScreen() {
                     runCatching { SignalApi.send(session.id, session.token, payload) }
                         .onFailure { error = it.message ?: "Signal could not be sent" }
                 }
-            }, { message -> status = message })
+            }, { message -> scope.launch(Dispatchers.Main.immediate) { status = message } })
             rtc.attachRenderer(renderer)
             controller = rtc
             rtc.startViewer()
@@ -177,8 +177,8 @@ private fun HomeWatchScreen() {
                         }
                     }
                 }
-            }.onFailure { error = it.message ?: "Connection check failed" }
-            delay(900)
+            }.onFailure { failure -> error = failure.message ?: "Connection check failed" }
+            delay(1500)
         }
     }
 
