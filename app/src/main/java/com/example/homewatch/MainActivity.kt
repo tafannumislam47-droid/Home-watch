@@ -97,7 +97,9 @@ private fun HomeWatchScreen() {
         pairingCode = ""
         qrBitmap = null
         afterId = 0L
-        screenSharing = false\n        videoEnabled = true\n        status = "Sharing stopped. Camera is OFF."
+        screenSharing = false
+        videoEnabled = true
+        status = "Sharing stopped. Camera is OFF."
     }
 
     suspend fun createOwnerSession() {
