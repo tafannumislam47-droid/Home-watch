@@ -88,9 +88,7 @@ class WebRtcController(
             override fun onRemoveStream(stream: org.webrtc.MediaStream) {}
             override fun onDataChannel(channel: org.webrtc.DataChannel) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {
-                renderer?.let { sink -> (receiver.track() as? VideoTrack)?.addSink(sink) }
-            }
+            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: Array<out org.webrtc.MediaStream>) {}
             override fun onTrack(transceiver: RtpTransceiver) {
                 renderer?.let { sink -> (transceiver.receiver.track() as? VideoTrack)?.addSink(sink) }
             }
