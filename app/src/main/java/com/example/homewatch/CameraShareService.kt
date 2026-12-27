@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -23,6 +24,12 @@ class CameraShareService : Service() {
         const val ACTION_STOP = "com.example.homewatch.STOP"
         const val ACTION_MIC_ON = "com.example.homewatch.MIC_ON"
         const val ACTION_MIC_OFF = "com.example.homewatch.MIC_OFF"
+        const val ACTION_VIDEO_ON = "com.example.homewatch.VIDEO_ON"
+        const val ACTION_VIDEO_OFF = "com.example.homewatch.VIDEO_OFF"
+        const val ACTION_SCREEN_START = "com.example.homewatch.SCREEN_START"
+        const val ACTION_SCREEN_STOP = "com.example.homewatch.SCREEN_STOP"
+        const val EXTRA_PROJECTION_RESULT = "projection_result"
+        const val EXTRA_PROJECTION_DATA = "projection_data"
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_SESSION_TOKEN = "session_token"
         private const val CHANNEL_ID = "home_watch_sharing"
@@ -44,6 +51,11 @@ class CameraShareService : Service() {
             ACTION_STOP -> stopSharing()
             ACTION_MIC_ON -> controller?.setMicrophoneEnabled(true)
             ACTION_MIC_OFF -> controller?.setMicrophoneEnabled(false)
+            ACTION_VIDEO_ON -> controller?.setVideoEnabled(true)
+            ACTION_VIDEO_OFF -> controller?.setVideoEnabled(false)
+            ACTION_SCREEN_START -> startScreenSharing(intent)
+            ACTION_SCREEN_STOP -> runCatching { controller?.stopScreenShareAndResumeCamera() }
+                .onFailure { stopSharing() }
         }
         return START_NOT_STICKY
     }
@@ -85,6 +97,33 @@ class CameraShareService : Service() {
             }
         } catch (_: Exception) {
             stopSharing()
+        }
+    }
+
+    private fun startScreenSharing(intent: Intent) {
+        val resultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT, android.app.Activity.RESULT_CANCELED)
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
+        }
+        if (resultCode != android.app.Activity.RESULT_OK || data == null) {
+            return
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Screen sharing is active"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            }
+            controller?.startScreenShare(data)
+        } catch (_: Exception) {
+            controller?.let { runCatching { it.stopScreenShareAndResumeCamera() } }
         }
     }
 
