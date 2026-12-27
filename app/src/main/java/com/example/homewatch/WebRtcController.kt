@@ -95,8 +95,6 @@ class WebRtcController(
             }
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {}
             override fun onStandardizedIceConnectionChange(newState: PeerConnection.IceConnectionState) {}
-            override fun onSelectedCandidatePairChanged(event: PeerConnection.CandidatePairChangeEvent) {}
-            override fun onAddTrack(receiver: org.webrtc.RtpReceiver, streams: MutableList<org.webrtc.MediaStream>) {}
         }) ?: throw IllegalStateException("Could not start WebRTC")
     }
 
@@ -110,11 +108,11 @@ class WebRtcController(
             ?: throw IllegalStateException("Could not open the camera")
         textureHelper = SurfaceTextureHelper.create("HomeWatchCamera", egl.eglBaseContext)
         videoSource = factory.createVideoSource(false)
-        capturer!!.initialize(textureHelper, context, videoSource!!.capturerObserver)
+        capturer!!.initialize(textureHelper!!, context, videoSource!!.capturerObserver)
         capturer!!.startCapture(1280, 720, 24)
         localTrack = factory.createVideoTrack("homewatch-camera", videoSource)
         localTrack?.setEnabled(true)
-        localTrack?.addSink(renderer)
+        renderer?.let { localTrack?.addSink(it) }
         peer!!.addTrack(localTrack, listOf("homewatch-stream"))
         createDescription(SessionDescription.Type.OFFER)
         onStatus("Camera sharing is ON. Keep this screen visible; tap Stop sharing to end.")
