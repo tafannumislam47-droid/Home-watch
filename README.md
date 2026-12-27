@@ -1,15 +1,20 @@
 # Home Watch
 
-A transparent, consent-based Android camera preview starter app.
+A transparent Android camera-preview starter app.
 
-## Current version
-- Camera preview starts only after the person holding this phone taps **Start camera**.
-- Android's CAMERA permission is requested normally.
-- A visible in-app **Stop camera** control ends the preview.
-- No background camera access, hidden recording, remote streaming, or permission bypass.
+## Included
+- Camera permission is requested through Android's normal permission dialog.
+- Android normally remembers the camera permission between launches unless the user revokes it or the app is reinstalled.
+- Camera preview starts only after the user taps **Start camera**.
+- Visible **CAMERA ON** status and an easy **Stop camera** button.
+- Switch between front and back cameras.
+- No recording, background camera access, remote streaming, or permission bypass.
 
 ## Build
-Open this repository in Android Studio (recent version), allow Gradle sync, then run the `app` configuration on an Android phone.
+Open this repository in Android Studio, allow Gradle sync, then run the `app` configuration on an Android phone. GitHub Actions also builds a debug APK on pushes to `main`.
 
-## Safety and privacy
-This starter project is intentionally local-only. Do not use it to watch anyone without their clear knowledge and permission. Any future device-to-device camera sharing must require a clear on-device approval for every session, a visible active-sharing indicator, secure authentication, and an easy stop button on the camera phone.
+## Not included yet
+QR pairing and live viewing from a second phone are not implemented in this version. Any future remote camera sharing must require clear knowledge and consent, an obvious active-sharing indicator, secure pairing, and an easy stop control on the camera phone.
+
+## Privacy
+Use the camera only with the knowledge and permission of people who may be in view.
