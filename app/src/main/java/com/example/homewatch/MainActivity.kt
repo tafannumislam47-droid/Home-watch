@@ -110,14 +110,19 @@ private fun HomeWatchScreen() {
                         .onFailure { failure -> scope.launch(Dispatchers.Main.immediate) { error = failure.message ?: "Signal could not be sent" } }
                 }
             }, { message -> scope.launch(Dispatchers.Main.immediate) { status = message } })
-            rtc.attachRenderer(renderer)
             controller = rtc
+            rtc.attachRenderer(renderer)
             rtc.startPublisher()
         } catch (e: Exception) {
+            controller?.dispose()
+            controller = null
+            renderer = SurfaceViewRenderer(context)
             error = e.message ?: "Could not start sharing"
             status = "Camera sharing did not start."
+            ownerMode = false
             sessionId = null
             sessionToken = null
+            qrBitmap = null
         }
     }
 
@@ -136,12 +141,17 @@ private fun HomeWatchScreen() {
                         .onFailure { failure -> scope.launch(Dispatchers.Main.immediate) { error = failure.message ?: "Signal could not be sent" } }
                 }
             }, { message -> scope.launch(Dispatchers.Main.immediate) { status = message } })
-            rtc.attachRenderer(renderer)
             controller = rtc
+            rtc.attachRenderer(renderer)
             rtc.startViewer()
         } catch (e: Exception) {
+            controller?.dispose()
+            controller = null
+            renderer = SurfaceViewRenderer(context)
             error = e.message ?: "Could not join this session"
             status = "Pairing failed."
+            sessionId = null
+            sessionToken = null
         }
     }
 
