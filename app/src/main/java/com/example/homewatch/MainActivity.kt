@@ -33,6 +33,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -77,10 +78,7 @@ private fun HomeWatchScreen() {
     fun stopSession() {
         val id = sessionId
         val token = sessionToken
-        val current = controller
         controller = null
-        current?.dispose()
-        renderer.release()
         renderer = SurfaceViewRenderer(context)
         if (id != null && token != null && ownerMode) {
             scope.launch(Dispatchers.IO) { runCatching { SignalApi.close(id, token) } }
@@ -180,10 +178,12 @@ private fun HomeWatchScreen() {
         }
     }
 
+    val latestController by rememberUpdatedState(controller)
+    val latestRenderer by rememberUpdatedState(renderer)
     DisposableEffect(Unit) {
         onDispose {
-            controller?.dispose()
-            if (controller == null) renderer.release()
+            val active = latestController
+            if (active != null) active.dispose() else latestRenderer.release()
         }
     }
 
