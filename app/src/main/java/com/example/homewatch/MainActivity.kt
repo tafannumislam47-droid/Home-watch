@@ -78,7 +78,9 @@ private fun HomeWatchScreen() {
     fun stopSession() {
         val id = sessionId
         val token = sessionToken
+        val current = controller
         controller = null
+        if (current != null) current.dispose() else renderer.release()
         renderer = SurfaceViewRenderer(context)
         if (id != null && token != null && ownerMode) {
             scope.launch(Dispatchers.IO) { runCatching { SignalApi.close(id, token) } }
@@ -96,17 +98,18 @@ private fun HomeWatchScreen() {
             error = null
             status = "Preparing a secure pairing code…"
             val session = withContext(Dispatchers.IO) { SignalApi.create() }
+            ownerMode = true
+            afterId = 0L
             sessionId = session.id
             sessionToken = session.token
             pairingCode = session.pairingCode.orEmpty()
             qrBitmap = makeQr("HOMEWATCH:${session.pairingCode}")
-            ownerMode = true
             val rtc = WebRtcController(context, true, { payload ->
                 scope.launch(Dispatchers.IO) {
                     runCatching { SignalApi.send(session.id, session.token, payload) }
                         .onFailure { error = it.message ?: "Signal could not be sent" }
                 }
-            }, { message -> status = message })
+            }, { message -> scope.launch(Dispatchers.Main.immediate) { status = message } })
             rtc.attachRenderer(renderer)
             controller = rtc
             rtc.startPublisher()
@@ -126,6 +129,7 @@ private fun HomeWatchScreen() {
             sessionId = session.id
             sessionToken = session.token
             ownerMode = false
+            afterId = 0L
             val rtc = WebRtcController(context, false, { payload ->
                 scope.launch(Dispatchers.IO) {
                     runCatching { SignalApi.send(session.id, session.token, payload) }
