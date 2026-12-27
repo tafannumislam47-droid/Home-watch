@@ -82,7 +82,7 @@ private fun HomeWatchScreen() {
         val token = sessionToken
         val current = controller
         controller = null
-        if (ownerMode) context.stopService(Intent(context, CameraShareService::class.java))
+        if (ownerMode) context.startService(Intent(context, CameraShareService::class.java).setAction(CameraShareService.ACTION_STOP))
         else if (current != null) current.dispose() else renderer.release()
         renderer = SurfaceViewRenderer(context)
         if (id != null && token != null && ownerMode && current != null) {
@@ -223,7 +223,7 @@ private fun HomeWatchScreen() {
                             scope.launch { createOwnerSession() }
                         } else {
                             pendingOwnerStart = true
-                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
