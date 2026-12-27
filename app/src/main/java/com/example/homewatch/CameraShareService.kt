@@ -65,7 +65,16 @@ class CameraShareService : Service() {
         val token = intent.getStringExtra(EXTRA_SESSION_TOKEN) ?: run { stopSelf(); return }
         if (controller != null) return
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Camera and microphone sharing is active"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification("Camera and microphone sharing is active"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification("Camera and microphone sharing is active"))
+        }
         sessionId = id
         sessionToken = token
         try {
