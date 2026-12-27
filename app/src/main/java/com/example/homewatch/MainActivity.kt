@@ -1,6 +1,8 @@
 package com.example.homewatch
 
 import android.Manifest
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -74,6 +76,8 @@ private fun HomeWatchScreen() {
     var controller by remember { mutableStateOf<WebRtcController?>(null) }
     var pendingOwnerStart by remember { mutableStateOf(false) }
     var micEnabled by remember { mutableStateOf(true) }
+    var videoEnabled by remember { mutableStateOf(true) }
+    var screenSharing by remember { mutableStateOf(false) }
     var afterId by remember { mutableStateOf(0L) }
     var renderer by remember { mutableStateOf(SurfaceViewRenderer(context)) }
 
@@ -93,7 +97,7 @@ private fun HomeWatchScreen() {
         pairingCode = ""
         qrBitmap = null
         afterId = 0L
-        status = "Sharing stopped. Camera is OFF."
+        screenSharing = false\n        videoEnabled = true\n        status = "Sharing stopped. Camera is OFF."
     }
 
     suspend fun createOwnerSession() {
@@ -167,6 +171,26 @@ private fun HomeWatchScreen() {
         } else if (!granted) {
             pendingOwnerStart = false
             error = "Camera and microphone permissions are required for audio/video sharing."
+        }
+    }
+
+    val projectionManager = remember { context.getSystemService(MediaProjectionManager::class.java) }
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val screenIntent = Intent(context, CameraShareService::class.java).apply {
+                action = CameraShareService.ACTION_SCREEN_START
+                putExtra(CameraShareService.EXTRA_PROJECTION_RESULT, result.resultCode)
+                putExtra(CameraShareService.EXTRA_PROJECTION_DATA, data)
+            }
+            context.startService(screenIntent)
+            screenSharing = true
+            videoEnabled = true
+            status = "Screen sharing started. Android will show its screen-capture indicator."
+        } else {
+            error = "Screen sharing was cancelled. No screen content is being shared."
         }
     }
 
@@ -271,6 +295,31 @@ private fun HomeWatchScreen() {
                         }
                         context.startService(micIntent)
                     }) { Text(if (micEnabled) "Turn microphone OFF" else "Turn microphone ON") }
+                    Text(if (videoEnabled) "VIDEO SHARING ON" else "VIDEO SHARING OFF")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                videoEnabled = !videoEnabled
+                                val videoIntent = Intent(context, CameraShareService::class.java).apply {
+                                    action = if (videoEnabled) CameraShareService.ACTION_VIDEO_ON else CameraShareService.ACTION_VIDEO_OFF
+                                }
+                                context.startService(videoIntent)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (videoEnabled) "Turn video OFF" else "Turn video ON") }
+                        OutlinedButton(
+                            onClick = {
+                                if (screenSharing) {
+                                    context.startService(Intent(context, CameraShareService::class.java).setAction(CameraShareService.ACTION_SCREEN_STOP))
+                                    screenSharing = false
+                                    status = "Camera video sharing resumed."
+                                } else {
+                                    screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(if (screenSharing) "Stop screen share" else "Share screen") }
+                    }
                     Text("Pairing code: $pairingCode", style = MaterialTheme.typography.titleLarge)
                     qrBitmap?.let { Image(bitmap = it.asImageBitmap(), contentDescription = "Home Watch pairing QR code",
                         modifier = Modifier.fillMaxWidth().height(220.dp)) }
