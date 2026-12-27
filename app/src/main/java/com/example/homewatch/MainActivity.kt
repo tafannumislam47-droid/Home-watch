@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,14 +72,16 @@ private fun HomeWatchScreen() {
     var controller by remember { mutableStateOf<WebRtcController?>(null) }
     var pendingOwnerStart by remember { mutableStateOf(false) }
     var afterId by remember { mutableStateOf(0L) }
-    val renderer = remember { SurfaceViewRenderer(context) }
+    var renderer by remember { mutableStateOf(SurfaceViewRenderer(context)) }
 
     fun stopSession() {
         val id = sessionId
         val token = sessionToken
         val current = controller
         controller = null
-        current?.stop()
+        current?.dispose()
+        renderer.release()
+        renderer = SurfaceViewRenderer(context)
         if (id != null && token != null && ownerMode) {
             scope.launch(Dispatchers.IO) { runCatching { SignalApi.close(id, token) } }
         }
@@ -180,7 +183,7 @@ private fun HomeWatchScreen() {
     DisposableEffect(Unit) {
         onDispose {
             controller?.dispose()
-            renderer.release()
+            if (controller == null) renderer.release()
         }
     }
 
@@ -248,10 +251,12 @@ private fun HomeWatchScreen() {
                 } else {
                     Text("Viewer connected. Waiting for the camera phone to send video.")
                 }
-                AndroidView(
-                    factory = { renderer },
-                    modifier = Modifier.fillMaxWidth().height(280.dp)
-                )
+                key(renderer) {
+                    AndroidView(
+                        factory = { renderer },
+                        modifier = Modifier.fillMaxWidth().height(280.dp)
+                    )
+                }
                 Button(onClick = { stopSession() }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (ownerMode) "Stop sharing and turn camera off" else "Disconnect")
                 }
