@@ -32,6 +32,8 @@ class WebRtcController(
     private var videoSource: VideoSource? = null
     private var textureHelper: SurfaceTextureHelper? = null
     private var localTrack: VideoTrack? = null
+    private var audioSource: org.webrtc.AudioSource? = null
+    private var audioTrack: org.webrtc.AudioTrack? = null
     private var renderer: SurfaceViewRenderer? = null
     private var remoteDescriptionSet = false
     private val pendingCandidates = mutableListOf<IceCandidate>()
@@ -112,6 +114,10 @@ class WebRtcController(
         localTrack?.setEnabled(true)
         renderer?.let { sink -> localTrack?.addSink(sink) }
         localTrack?.let { peer!!.addTrack(it, listOf("homewatch-stream")) }
+        audioSource = factory.createAudioSource(MediaConstraints())
+        audioTrack = factory.createAudioTrack("homewatch-microphone", audioSource)
+        audioTrack?.setEnabled(true)
+        audioTrack?.let { peer!!.addTrack(it, listOf("homewatch-stream")) }
         createDescription(SessionDescription.Type.OFFER)
         onStatus("Camera sharing is ON. Keep this screen visible; tap Stop sharing to end.")
     }
@@ -171,12 +177,18 @@ class WebRtcController(
         }
     }
 
+    fun setMicrophoneEnabled(enabled: Boolean) { audioTrack?.setEnabled(enabled) }
+
     fun stop() {
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose()
         capturer = null
         localTrack?.dispose()
         localTrack = null
+        audioTrack?.dispose()
+        audioTrack = null
+        audioSource?.dispose()
+        audioSource = null
         videoSource?.dispose()
         videoSource = null
         textureHelper?.dispose()
