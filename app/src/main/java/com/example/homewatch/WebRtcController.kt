@@ -62,10 +62,10 @@ class WebRtcController(
 
     private fun ensurePeer() {
         if (peer != null) return
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-        )
-        val config = PeerConnection.RTCConfiguration(iceServers).apply {
+        // LAN-only mode: host ICE candidates only. No STUN/TURN servers are used.
+        // Both phones must be on the same Wi-Fi/LAN, and the router must allow
+        // devices to communicate with one another.
+        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
         }
         peer = factory.createPeerConnection(config, object : PeerConnection.Observer {
@@ -76,7 +76,7 @@ class WebRtcController(
                     PeerConnection.IceConnectionState.COMPLETED -> "Connected — live video active"
                     PeerConnection.IceConnectionState.CHECKING -> "Connecting to the other phone…"
                     PeerConnection.IceConnectionState.DISCONNECTED -> "Connection interrupted"
-                    PeerConnection.IceConnectionState.FAILED -> "Direct connection failed. This network may need a TURN relay."
+                    PeerConnection.IceConnectionState.FAILED -> "LAN connection failed. Check that both phones use the same Wi-Fi and device isolation is OFF."
                     else -> "Waiting for the other phone…"
                 })
             }
