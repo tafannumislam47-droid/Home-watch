@@ -348,7 +348,7 @@ private fun HomeWatchScreen() {
                 style = MaterialTheme.typography.bodySmall
             )
             Text(
-                "Internet note: this first version uses direct WebRTC with STUN. Some mobile/Wi-Fi networks require a TURN relay, so a connection between every pair of networks is not guaranteed yet.",
+                "Network note: live video is LAN-only. Both phones must be connected to the same Wi-Fi; STUN/TURN relay servers are disabled. Internet is still needed for secure pairing and signaling through Supabase.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
